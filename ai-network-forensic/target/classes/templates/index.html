@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Network Forensic Tool</title>
+  <style>
+    :root { --bg1:#0a2a43; --bg2:#0f446a; --fg:#e5eef7; --accent:#4fc3f7; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: linear-gradient(135deg, var(--bg1), var(--bg2));
+      color: var(--fg);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Arial;
+    }
+    .splash {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: linear-gradient(135deg, var(--bg1), var(--bg2));
+      animation: fadeOut 4s ease-in-out forwards;
+      z-index: 9999;
+    }
+    .splash h1 { font-size: 24px; font-weight: 800; opacity: 0; animation: fadeIn 1.2s ease forwards 0.3s; }
+    @keyframes fadeIn { from {opacity:0; transform: translateY(6px);} to {opacity:1; transform:none;} }
+    @keyframes fadeOut { 0%{opacity:1;} 85%{opacity:1;} 100%{opacity:0; visibility:hidden;} }
+    .nav { display:flex; gap: 12px; padding: 10px 16px; align-items:center; backdrop-filter: blur(4px); position: sticky; top:0; }
+    .nav .title { font-weight:800; margin-right:auto; }
+    button { background:#163e5d; color:var(--fg); border:1px solid #245a84; padding:8px 12px; border-radius:8px; cursor:pointer; }
+    button:hover { background:#1b4d76; }
+    button:disabled { background:#0a1a2a; color:#666; cursor:not-allowed; }
+    .container { padding: 16px; }
+    table { width:100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid #1b4d76; padding: 8px; font-size: 14px; }
+    th { text-align:left; color:#b8d7ef; }
+    .controls { display:flex; gap: 8px; align-items:center; }
+    .status { padding: 8px; margin: 8px 0; border-radius: 4px; background: rgba(79, 195, 247, 0.1); }
+    .status.capturing { background: rgba(76, 175, 80, 0.1); }
+    .status.error { background: rgba(244, 67, 54, 0.1); }
+  </style>
+</head>
+<body>
+  <div class="splash"><h1>🔒 AI Network Forensic Tool</h1></div>
+  <div class="nav">
+    <div class="title">AI Network Forensic Tool</div>
+    <div class="controls">
+      <button id="startBtn">Start Capture</button>
+      <button id="stopBtn" disabled>Stop Capture</button>
+      <label style="display:inline-block;">
+        <input type="file" id="trainFile" accept=".csv" style="display:none;" />
+        <button id="trainBtn" type="button">Train Model</button>
+      </label>
+      <button id="exportCsvBtn">Export Reports (CSV)</button>
+      <button id="exportPdfBtn">Export Reports (PDF)</button>
+    </div>
+  </div>
+
+  <div class="container">
+    <div id="status" class="status">Ready to capture network packets</div>
+    <div id="privilegeStatus" class="status" style="margin-top: 8px; font-size: 12px;"></div>
+    <div id="interfaceInfo" class="status" style="margin-top: 8px; font-size: 12px;"></div>
+    <h2>Live Alerts</h2>
+    <table>
+      <thead>
+        <tr><th>Timestamp</th><th>Severity</th><th>Description</th></tr>
+      </thead>
+      <tbody id="alertsBody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    const alertsBody = document.getElementById('alertsBody');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const trainBtn = document.getElementById('trainBtn');
+    const trainFile = document.getElementById('trainFile');
+    const exportCsvBtn = document.getElementById('exportCsvBtn');
+    const exportPdfBtn = document.getElementById('exportPdfBtn');
+    const statusDiv = document.getElementById('status');
+    const privilegeStatusDiv = document.getElementById('privilegeStatus');
+    const interfaceInfoDiv = document.getElementById('interfaceInfo');
+
+    function updateStatus(message, type = '') {
+      statusDiv.textContent = message;
+      statusDiv.className = 'status ' + type;
+    }
+
+    function row(a){
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${a.timestamp}</td><td>${a.severity}</td><td>${a.description}</td>`;
+      return tr;
+    }
+
+    async function refreshAlerts(){
+      try{
+        const r = await fetch('/api/alerts');
+        if(!r.ok) return;
+        const data = await r.json();
+        alertsBody.innerHTML = '';
+        data.forEach(a => alertsBody.appendChild(row(a)));
+      }catch(e){ /* ignore */ }
+    }
+
+    async function checkCaptureStatus() {
+      try {
+        const r = await fetch('/api/capture/status');
+        if(r.ok) {
+          const data = await r.json();
+          if(data.isCapturing) {
+            startBtn.disabled = true;
+            stopBtn.disabled = false;
+            updateStatus('Capturing packets on ' + data.currentInterface, 'capturing');
+          } else {
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+            updateStatus('Ready to capture network packets');
+          }
+          
+          // Update privilege status
+          if(data.privilegeStatus) {
+            privilegeStatusDiv.textContent = data.privilegeStatus;
+            privilegeStatusDiv.className = 'status ' + (data.privilegeStatus.includes('✓') ? '' : 'error');
+          }
+          
+          // Update interface information
+          if(data.availableInterfaces && data.availableInterfaces.length > 0) {
+            const activeInterfaces = data.availableInterfaces.filter(iface => iface.includes('ACTIVE'));
+            interfaceInfoDiv.textContent = `Available interfaces: ${data.availableInterfaces.length} total, ${activeInterfaces.length} active`;
+            interfaceInfoDiv.className = 'status';
+          }
+        }
+      } catch(e) { /* ignore */ }
+    }
+
+    setInterval(refreshAlerts, 1000);
+    setInterval(checkCaptureStatus, 2000);
+    refreshAlerts();
+    checkCaptureStatus();
+
+    startBtn.onclick = async () => { 
+      try {
+        updateStatus('Starting capture...');
+        const r = await fetch('/api/capture/start', {method:'POST'});
+        if(r.ok) {
+          const data = await r.json();
+          updateStatus(data.message || 'Network capture started!', 'capturing');
+          startBtn.disabled = true;
+          stopBtn.disabled = false;
+        } else {
+          updateStatus('Failed to start capture', 'error');
+        }
+      } catch(e) {
+        updateStatus('Failed to start capture. Please check permissions.', 'error');
+      }
+    };
+    
+    stopBtn.onclick = async () => { 
+      try {
+        updateStatus('Stopping capture...');
+        const r = await fetch('/api/capture/stop', {method:'POST'});
+        if(r.ok) {
+          const data = await r.json();
+          updateStatus(data.message || 'Network capture stopped.', '');
+          startBtn.disabled = false;
+          stopBtn.disabled = true;
+        } else {
+          updateStatus('Failed to stop capture', 'error');
+        }
+      } catch(e) {
+        updateStatus('Failed to stop capture', 'error');
+      }
+    };
+
+    trainBtn.onclick = () => trainFile.click();
+    trainFile.onchange = async () => {
+      const f = trainFile.files[0]; if(!f) return;
+      const fd = new FormData(); fd.append('file', f);
+      try {
+        updateStatus('Training model...');
+        const r = await fetch('/api/train', { method:'POST', body: fd });
+        if(r.ok) {
+          const data = await r.json();
+          updateStatus('Model training completed successfully');
+        } else {
+          updateStatus('Model training failed', 'error');
+        }
+      } catch(e) {
+        updateStatus('Model training failed: ' + e.message, 'error');
+      }
+    };
+
+    exportCsvBtn.onclick = async () => {
+      try {
+        updateStatus('Exporting CSV...');
+        const r = await fetch('/api/export/csv', {method:'POST'});
+        const p = await r.text();
+        updateStatus('CSV exported to: ' + p);
+      } catch(e) {
+        updateStatus('CSV export failed: ' + e.message, 'error');
+      }
+    };
+    
+    exportPdfBtn.onclick = async () => {
+      try {
+        updateStatus('Exporting PDF...');
+        const r = await fetch('/api/export/pdf', {method:'POST'});
+        const p = await r.text();
+        updateStatus('PDF exported to: ' + p);
+      } catch(e) {
+        updateStatus('PDF export failed: ' + e.message, 'error');
+      }
+    };
+  </script>
+</body>
+</html>
